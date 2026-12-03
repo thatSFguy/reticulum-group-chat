@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,6 +40,18 @@ func newTestService(t *testing.T, extraServiceTOML string) *Service {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	// New installs a FileDestinationStampStore under dir and NewDelivery
+	// starts grinding our §4.7 destination stamp in a background
+	// goroutine that writes it there when done. Wait for that write
+	// before t.TempDir's RemoveAll runs (cleanups are LIFO, so this one
+	// runs first), or it lands in a directory being deleted and fails
+	// the test with "directory not empty". DestinationStamp returns only
+	// after the store write, and at the TestMain difficulty it is quick.
+	t.Cleanup(func() {
+		if _, err := rns.DestinationStamp(context.Background(), svc.identity, lxmf.FullName()); err != nil {
+			t.Errorf("destination stamp: %v", err)
+		}
+	})
 	return svc
 }
 
