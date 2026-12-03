@@ -45,11 +45,12 @@ func newTestService(t *testing.T, extraServiceTOML string) *Service {
 	// goroutine that writes it there when done. Wait for that write
 	// before t.TempDir's RemoveAll runs (cleanups are LIFO, so this one
 	// runs first), or it lands in a directory being deleted and fails
-	// the test with "directory not empty". DestinationStamp returns only
-	// after the store write, and at the TestMain difficulty it is quick.
+	// the test with "directory not empty". WaitDestinationStamps returns
+	// only after every store write, and at the TestMain difficulty it is
+	// quick.
 	t.Cleanup(func() {
-		if _, err := rns.DestinationStamp(context.Background(), svc.identity, lxmf.FullName()); err != nil {
-			t.Errorf("destination stamp: %v", err)
+		if err := rns.WaitDestinationStamps(context.Background()); err != nil {
+			t.Errorf("destination stamps: %v", err)
 		}
 	})
 	return svc
