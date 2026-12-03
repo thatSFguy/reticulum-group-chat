@@ -42,8 +42,13 @@ import (
 var fwdsvcDeliveryRe = regexp.MustCompile(`delivery destination\s*:\s*([0-9a-f]{32})`)
 
 // caseTimeout bounds each Python case. Generous because LXMF with a fresh
-// identity can take ~10s to announce + handshake even on loopback.
-const caseTimeout = 60 * time.Second
+// identity can take ~10s to announce + handshake even on loopback — and
+// since RNS 1.6 that announce waits on a SPEC §4.7 destination stamp
+// ground to 25 bits in Python, measured at ~1-70s per destination. The
+// cases wait for their own stamps first (_common.wait_for_own_announces,
+// bounded by INTEROP_STAMP_TIMEOUT, 240s) and only then start their own
+// args.timeout clock, so this must cover both.
+const caseTimeout = 6 * time.Minute
 
 func TestHarness(t *testing.T) {
 	requireExe(t, "rnsd")

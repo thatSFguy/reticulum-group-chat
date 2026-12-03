@@ -25,6 +25,40 @@ import RNS
 import LXMF
 
 
+# STAMP_TIMEOUT bounds how long a case waits for its own destinations'
+# announce stamps. Since RNS 1.6.x every announce carries a SPEC §4.7
+# destination stamp ground to 25 bits before it can be emitted, and RNS
+# 1.6.2 peers (fwdsvc included, via reticulum-go) drop announces that
+# lack one. Upstream grinds it in Python: 2^25 expected attempts, which
+# measured ~1-70s per destination on an 8-core box — randomized, so the
+# tail is long. A fresh identity per case means a fresh grind per case.
+STAMP_TIMEOUT = float(os.environ.get("INTEROP_STAMP_TIMEOUT", "240"))
+
+
+def wait_for_own_announces(*dests: RNS.Destination) -> None:
+    """Block until each destination's §4.7 stamp exists, i.e. until the
+    announce queued by .announce() has actually been emitted.
+
+    Until then fwdsvc cannot know us: anything we send is held for our
+    announce (reticulum-go's 30s HeldMessageTTL) and then dropped, and a
+    fan-out to a peer whose announce never arrived goes nowhere. Waiting
+    here keeps the grind out of each case's own args.timeout budget,
+    which measures fwdsvc, not upstream's proof-of-work.
+    """
+    # Pre-1.6 RNS has no destination stamps, and an RNS that is not
+    # stamping destinations never fills one in; nothing to wait for.
+    if not getattr(RNS.Transport, "STAMP_DESTINATIONS", False):
+        return
+    deadline = time.time() + STAMP_TIMEOUT
+    while any(hasattr(d, "stamp") and d.stamp is None for d in dests):
+        if time.time() > deadline:
+            raise TimeoutError(f"own announce stamps not ready within {STAMP_TIMEOUT}s")
+        time.sleep(0.2)
+    # The stamped announce is sent from RNS's announce queue once the
+    # stamp lands; give it a moment to reach rnsd before we start.
+    time.sleep(1.0)
+
+
 @dataclass
 class Args:
     rnsd: str
@@ -95,6 +129,7 @@ class Peer:
 
         Bounded by self.args.timeout.
         """
+        wait_for_own_announces(self.delivery)
         h = self.args.fwdsvc_hash
         deadline = time.time() + self.args.timeout
         last_request = 0.0

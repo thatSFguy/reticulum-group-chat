@@ -62,6 +62,7 @@ def main() -> int:
     watcher_router.register_delivery_callback(on_watcher)
     sender_dst.announce()
     watcher_dst.announce()
+    _common.wait_for_own_announces(sender_dst, watcher_dst)
     print(f"[case] sender  = {sender_dst.hash.hex()}")
     print(f"[case] watcher = {watcher_dst.hash.hex()}")
 

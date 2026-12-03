@@ -56,6 +56,7 @@ def main() -> int:
     watcher_dst = watcher_router.register_delivery_identity(watcher_id, display_name="longtext-watcher")
     sender_dst.announce()
     watcher_dst.announce()
+    _common.wait_for_own_announces(sender_dst, watcher_dst)
 
     deadline = time.time() + args.timeout
     last = 0.0
