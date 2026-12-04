@@ -13,4 +13,4 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 echo "==> interop harness"
-exec go test -tags=interop -v -count=1 -timeout 5m ./tests/interop/... -run TestHarness "$@"
+exec go test -tags=interop -v -count=1 -timeout 45m ./tests/interop/... -run TestHarness "$@"

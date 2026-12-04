@@ -52,6 +52,7 @@ def main() -> int:
     bob_router.register_delivery_callback(on_bob)
     alice_dst.announce()
     bob_dst.announce()
+    _common.wait_for_own_announces(alice_dst, bob_dst)
     print(f"[case] alice = {alice_dst.hash.hex()}")
     print(f"[case] bob   = {bob_dst.hash.hex()}")
 

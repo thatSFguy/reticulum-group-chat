@@ -110,11 +110,13 @@ const (
 const DefaultMaxMembers = 512
 
 // MaxAnnouncedStampCost is the largest §5.7.2 stamp cost that can be
-// announced in app_data element [1]. Upstream LXMF accepts 1..254, and
-// rns.DecodeLXMFAppDataStampCost mirrors that range — announcing
-// anything outside it makes our announce unparseable to the peers we
-// are asking to do the work.
-const MaxAnnouncedStampCost = 254
+// announced in app_data (SPEC §4.3). RNS 1.6.2 clamps every stamp cost
+// to 0..STAMP_COST_CAP (100) and LXMF 1.3.2 treats a cost at or above it
+// as malformed; rns.EncodeLXMFAppDataCost refuses to emit one and
+// rns.DecodeLXMFAppDataStampCost errors on one. The old LXMF ≤ 1.2
+// ceiling of 254 would now be accepted here and then fail every announce
+// build at runtime, so the config range tracks the library's cap.
+const MaxAnnouncedStampCost = rns.StampCostCap - 1
 
 // DefaultPropagationDirectAttempts is the direct-delivery budget used
 // while a propagation fallback node is available. Applied by normalize
@@ -236,15 +238,18 @@ type ServiceConfig struct {
 	// fan-out multiplies that one free message by roster size.
 	//
 	// Setting it puts a CPU price on entry to the fan-out — the sender
-	// grinds before we relay to N members. It is not free for us either:
-	// validating one stamp builds a 768 KiB workblock, and unlike the
-	// outbound grind that is work an ATTACKER triggers by messaging us.
-	// The library bounds it at lxmf.MaxConcurrentStampValidations and
-	// delivers unchecked past the ceiling rather than queueing, so the
-	// pressure surfaces as unscored messages instead of memory.
+	// grinds before we relay to N members. Validating an LXMF 1.3.2
+	// stamp is one SHA-256 over the message_id; only a legacy (LXMF ≤
+	// 1.2) stamp makes us build the 768 KiB expanded workblock, and that
+	// path — work an ATTACKER triggers by messaging us — is bounded by
+	// the library's per-sender failure budget, with
+	// lxmf.MaxConcurrentStampValidations as a fail-open backstop.
 	//
-	// The cost is in leading zero bits, so difficulty DOUBLES per step:
-	// 8 is about a second on a phone, 16 is minutes. Start low and read
+	// The cost is in leading zero bits, so difficulty DOUBLES per step.
+	// LXMF 1.3.2 senders grind the non-expanded workblock (one SHA-256
+	// per attempt), which is far cheaper than the expanded grind older
+	// clients still do: the same cost is milliseconds for one and can be
+	// seconds to minutes on a phone for the other. Start low and read
 	// the "inbound stamp:" log lines before raising it. Range
 	// 0..MaxAnnouncedStampCost.
 	InboundStampCost int `toml:"inbound_stamp_cost"`
