@@ -17,7 +17,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $repoRoot
 
 Write-Host "==> interop harness"
-$goArgs = @("test", "-tags=interop", "-v", "-count=1", "-timeout", "5m",
+$goArgs = @("test", "-tags=interop", "-v", "-count=1", "-timeout", "45m",
             "./tests/interop/...", "-run", "TestHarness")
 if ($Filter -ne "") {
     $goArgs[$goArgs.Length - 1] = "TestHarness/$Filter"

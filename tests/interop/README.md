@@ -66,6 +66,22 @@ Files matching `*_xfail.py` are expected to fail today; the harness
 reports them as `SKIP — xfail` instead of failing the run. Rename the
 file (drop the `_xfail` suffix) once the underlying bug is fixed.
 
+### Per-case options
+
+- `cases/<name>.preload.state.json` is copied in as fwdsvc's
+  `state.json` before it starts.
+- `cases/<name>.harness.json` can set:
+  - `"service_toml"`: extra lines for fwdsvc's `[service]` table, e.g.
+    `"inbound_stamp_cost = 8"`.
+  - `"lax_rnsd": true`: the case gets its own rnsd with RNS 1.6 stamp
+    enforcement off (`rnsd_lax.py`). The shared rnsd drops unstamped
+    announces itself, so a case testing that *fwdsvc* refuses them needs
+    this to reach fwdsvc at all.
+- A case that prints `[expect-fwdsvc-log] <regexp>` fails unless fwdsvc's
+  output matches the regexp. fwdsvc runs at `log_level = "debug"` in the
+  harness. Negative cases use this to show that traffic they expect
+  refused reached fwdsvc and was refused there, not lost on the way.
+
 ## Adding a case
 
 1. Create `tests/interop/cases/<name>.py`.
@@ -102,6 +118,8 @@ if __name__ == "__main__":
 | `link_data_one_user.py` | `/users` reply with 1 member fits a single link DATA packet. |
 | `link_data_oversize_xfail.py` | `/users` reply with a large roster either truncates cleanly or arrives via Resource transfer. **Currently xfail** — flip to a regular test once `/users` reply path is fixed. |
 | `chat_fanout.py` | Two Python peers /join, alice sends a chat, bob receives via fanout. |
+| `unstamped_peer_refused.py` | fwdsvc refuses an unstamped announce (SPEC §4.7) and an unstamped link request (§6.1.1), then accepts the same peer once it stamps both. Runs on a lax rnsd. |
+| `lxmf_stamps.py` | LXMF 1.3.2 message stamps (§5.7.2) both ways, with `enforce_inbound_stamps`: fwdsvc accepts upstream's stamp and refuses a failing or missing one; a stamp-enforcing Python member accepts fwdsvc's fan-out, whose stamp is in the non-expanded form. |
 
 ## Files
 

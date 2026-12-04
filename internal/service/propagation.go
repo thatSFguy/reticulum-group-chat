@@ -125,11 +125,11 @@ func (t *propagationTracker) OnAnnounce(a *rns.Announce) {
 
 	switch {
 	case prev == nil && !usable:
-		t.logger.Infof("propagation: ignoring node %s — %s (stamp_cost=%d transfer_limit=%dKB)",
-			key[:8], reason, info.StampCost, info.PerTransferLimitKB)
+		t.logger.Infof("propagation: ignoring node %s — %s (stamp_cost=%g transfer_limit=%dKB)",
+			key[:8], reason, info.ExactStampCost, info.PerTransferLimitKB)
 	case prev == nil:
-		t.logger.Infof("propagation: discovered node %s (accepting=%v stamp_cost=%d transfer_limit=%dKB)",
-			key[:8], info.Enabled, info.StampCost, info.PerTransferLimitKB)
+		t.logger.Infof("propagation: discovered node %s (accepting=%v stamp_cost=%g transfer_limit=%dKB)",
+			key[:8], info.Enabled, info.ExactStampCost, info.PerTransferLimitKB)
 	case prev.enabled != info.Enabled:
 		t.logger.Infof("propagation: node %s now accepting=%v", key[:8], info.Enabled)
 	case prev.usable != usable && !usable:

@@ -1,0 +1,3 @@
+{
+  "service_toml": "inbound_stamp_cost     = 8\nenforce_inbound_stamps = true"
+}

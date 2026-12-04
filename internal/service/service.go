@@ -191,16 +191,27 @@ func New(cfg *config.Config) (*Service, error) {
 	// all links, one partial assembly per link); this simply declines
 	// the feature rather than relying on those bounds.
 	transport.SetMaxResourceSegments(1)
+	// Persist our §4.7 destination stamp next to state.json.
+	//
+	// Since RNS 1.6.2 an announce without a destination stamp worth
+	// DestinationCost (23.5 bits) is dropped by every upstream peer
+	// before its signature is even checked, so every announce we emit
+	// carries one ground to 25 bits. That grind takes seconds of every
+	// core, and the library otherwise caches it only for the life of the
+	// process — a restart (or a crash loop under systemd) would re-grind
+	// before the first announce could leave. The stamp is a pure function
+	// of our destination hash and public key, so a stored one stays valid
+	// for as long as the identity does; the library re-validates it on
+	// load and regenerates it if not. Installed before NewDelivery, which
+	// starts the grind (PrepareDestinationStamp) and would otherwise miss
+	// the store.
+	rns.SetDestinationStampStore(rns.FileDestinationStampStore{Dir: destinationStampDir(cfg.Service.StatePath)})
 	// buildAnnounceWithContext is the same announce body as our periodic
 	// announce, but we let the caller pick the context byte so the
 	// Transport can mint path-response announces (context 0x0B) on
 	// demand without duplicating the appData/identity wiring.
 	buildAnnounceWithContext := func(ctx byte) (*rns.Packet, error) {
-		appData, err := rns.EncodeLXMFAppData([]byte(cfg.Service.DisplayName), announceStampCost(cfg))
-		if err != nil {
-			return nil, err
-		}
-		return rns.BuildAnnounceWithContext(id, lxmf.FullName(), appData, nil, ctx)
+		return buildDeliveryAnnounce(cfg, id, ctx)
 	}
 	delivery, err := lxmf.NewDelivery(transport, id, buildAnnounceWithContext)
 	if err != nil {
@@ -215,14 +226,16 @@ func New(cfg *config.Config) (*Service, error) {
 	// docs/dos-security-audit.md), but on the path that fans out to the
 	// whole roster rather than to one selected node.
 	//
-	// 16 rather than the package default of 20, measured rather than
-	// guessed: a survey of 4096 observed peers found 92% announcing
-	// cost 0 (which short-circuits before the 768 KiB workblock is even
-	// built), a hard mode at 8, and NOTHING legitimate above 16. So this
-	// costs no reachability while cutting the tail — a grind is ~46ms at
-	// 16 but ~115ms at 18 and ~260ms at 20, per recipient, per message.
-	// The two peers in that sample announcing cost 254 are refused here
-	// instead of pinning a worker.
+	// 16 rather than the package default (24 since the LXMF 1.3.2
+	// sync), measured rather than guessed: a survey of 4096 observed
+	// peers found 92% announcing cost 0, a hard mode at 8, and NOTHING
+	// legitimate above 16. So this costs no reachability while cutting
+	// the tail. Those timings were taken on the expanded workblock; LXMF
+	// 1.3.2 grinds the non-expanded one, which is much cheaper per
+	// attempt, but the cost still doubles per bit and still multiplies
+	// by roster size. Costs of 100 and up (the two peers in that sample
+	// announcing 254) no longer even decode: RNS 1.6.2 caps stamp costs
+	// below 100 and the library reports them as an error.
 	delivery.MaxStampCost = 16
 
 	// The other direction (SPEC §5.7.2 step 3 / §5.7.4): what we require
@@ -479,11 +492,34 @@ func announceStampCost(cfg *config.Config) *int {
 }
 
 func (s *Service) buildAnnounce() (*rns.Packet, error) {
-	appData, err := rns.EncodeLXMFAppData([]byte(s.cfg.Service.DisplayName), announceStampCost(s.cfg))
+	return buildDeliveryAnnounce(s.cfg, s.identity, rns.ContextNone)
+}
+
+// buildDeliveryAnnounce builds our lxmf.delivery announce with the given
+// context byte (rns.ContextNone periodic, rns.ContextPathResponse when
+// answering a §7.2 path request).
+//
+// It goes through lxmf.BuildDeliveryAnnounce rather than rns.BuildAnnounce
+// so the §4.7 trailer declares lxmf.DeliveryLinkCost (3.25). NewDelivery
+// registers our destination requiring exactly that cost of inbound link
+// requests (SPEC §6.1.1); a plain rns.BuildAnnounce would declare LRCost
+// (12.5) instead, so peers would grind ~9 bits more than we ask for
+// every link they open to us. Announce and responder must agree — an
+// announced cost below what the responder enforces gets link requests
+// refused outright.
+func buildDeliveryAnnounce(cfg *config.Config, id *rns.Identity, ctx byte) (*rns.Packet, error) {
+	appData, err := rns.EncodeLXMFAppData([]byte(cfg.Service.DisplayName), announceStampCost(cfg))
 	if err != nil {
 		return nil, err
 	}
-	return rns.BuildAnnounce(s.identity, lxmf.FullName(), appData, nil)
+	return lxmf.BuildDeliveryAnnounce(id, appData, ctx)
+}
+
+// destinationStampDir is where our §4.7 destination stamp is persisted:
+// a stamps/ directory beside state.json, like announces.json and
+// outbound.json. No new config knob.
+func destinationStampDir(statePath string) string {
+	return filepath.Join(filepath.Dir(statePath), "stamps")
 }
 
 // onJoin is the /join post-action hook — fires the join catch-up (history

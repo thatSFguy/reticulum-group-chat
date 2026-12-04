@@ -1,8 +1,13 @@
 package service
 
 import (
+	"context"
+	"encoding/hex"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/thatSFguy/reticulum-go/lxmf"
 	"github.com/thatSFguy/reticulum-go/rns"
 )
 
@@ -73,5 +78,53 @@ func TestEnforceInboundStampsReachesDelivery(t *testing.T) {
 	}
 	if cost := announcedStampCost(t, svc); cost != 8 {
 		t.Errorf("announced stamp_cost = %d, want 8", cost)
+	}
+}
+
+// TestAnnounceDeclaresDeliveryLinkCost pins the §4.7 trailer of our
+// announce to the link cost NewDelivery makes our responder enforce
+// (SPEC §6.1.1). A plain rns.BuildAnnounce would declare LRCost 12.5
+// instead: peers would still connect, but grind ~9 bits more than we
+// ask on every link. Both of our announce paths — periodic and
+// path-response — go through buildDeliveryAnnounce, so one check here
+// covers them. The stamp itself is checked at the TestMain difficulty.
+func TestAnnounceDeclaresDeliveryLinkCost(t *testing.T) {
+	svc := newTestService(t, "")
+	for _, ctx := range []byte{rns.ContextNone, rns.ContextPathResponse} {
+		pkt, err := buildDeliveryAnnounce(svc.cfg, svc.identity, ctx)
+		if err != nil {
+			t.Fatalf("context %#x: build: %v", ctx, err)
+		}
+		a, err := rns.ParseAnnounce(pkt)
+		if err != nil {
+			t.Fatalf("context %#x: ParseAnnounce: %v", ctx, err)
+		}
+		if st := a.CheckStamp(6); st != rns.AnnounceStampValid {
+			t.Fatalf("context %#x: announce stamp %v, want valid", ctx, st)
+		}
+		if a.LinkCost == nil || *a.LinkCost != lxmf.DeliveryLinkCost {
+			t.Errorf("context %#x: announced link cost = %v, want %v", ctx, a.LinkCost, lxmf.DeliveryLinkCost)
+		}
+		if err := a.Verify(); err != nil {
+			t.Errorf("context %#x: Verify: %v", ctx, err)
+		}
+	}
+}
+
+// TestDestinationStampPersistsBesideState checks New installs the §4.7
+// destination-stamp store in the state directory, so a restart reloads
+// the stamp instead of re-grinding 25 bits before the first announce.
+func TestDestinationStampPersistsBesideState(t *testing.T) {
+	svc := newTestService(t, "")
+	if _, err := rns.DestinationStamp(context.Background(), svc.identity, lxmf.FullName()); err != nil {
+		t.Fatalf("DestinationStamp: %v", err)
+	}
+	p := filepath.Join(destinationStampDir(svc.cfg.Service.StatePath), hex.EncodeToString(svc.delivery.Hash())+".dstamp")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("stamp not persisted: %v", err)
+	}
+	if len(b) != rns.AnnounceStampLen {
+		t.Errorf("persisted stamp is %d bytes, want %d", len(b), rns.AnnounceStampLen)
 	}
 }
