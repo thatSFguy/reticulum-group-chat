@@ -45,11 +45,11 @@ type Caller struct {
 // see exactly what the service knows about reaching a target — separates
 // "we don't know about you yet" from "we know you but the path is bad."
 type PathInfo struct {
-	Known       bool      // true when an announce has been cached
-	LastSeen    time.Time // wall-clock of the most recent verified announce
-	Hops        int       // hop count at last announce
-	NextHopHex  string    // hex of TransportID for multi-hop peers; "" when direct
-	LinkActive  bool      // an Active outbound Link to this dest currently exists
+	Known      bool      // true when an announce has been cached
+	LastSeen   time.Time // wall-clock of the most recent verified announce
+	Hops       int       // hop count at last announce
+	NextHopHex string    // hex of TransportID for multi-hop peers; "" when direct
+	LinkActive bool      // an Active outbound Link to this dest currently exists
 }
 
 // Dispatcher dispatches parsed commands. It's stateless apart from the

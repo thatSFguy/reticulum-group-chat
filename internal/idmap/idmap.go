@@ -79,10 +79,10 @@ type Cache struct {
 	ttl     time.Duration
 	maxSize int
 
-	mu        sync.Mutex
-	byMsgID   map[string]*Bubble // msg_id_hex (any recipient's view) → bubble
-	lru       *list.List         // front = newest; back = oldest
-	now       func() time.Time
+	mu      sync.Mutex
+	byMsgID map[string]*Bubble // msg_id_hex (any recipient's view) → bubble
+	lru     *list.List         // front = newest; back = oldest
+	now     func() time.Time
 }
 
 // New returns a Cache with the given TTL and maximum entry count.

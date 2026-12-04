@@ -232,7 +232,7 @@ func (r *Roster) MarkMessage(hashBytes []byte, now time.Time) (bool, error) {
 		return false, nil
 	}
 	u.LastMessageAt = now
-	u.Invited = false // heard from them — they're a full member now
+	u.Invited = false      // heard from them — they're a full member now
 	r.deferPersistLocked() // see Touch
 	return true, nil
 }

@@ -155,10 +155,10 @@ type ServiceConfig struct {
 	// untouched until the operator chooses to copy the b64 value in.
 	IdentityB64 string `toml:"identity_b64"`
 
-	StatePath        string   `toml:"state_path"`
-	HistoryPath      string   `toml:"history_path"`
-	LogPath          string   `toml:"log_path"`
-	PruneAfter       Duration `toml:"prune_after"`
+	StatePath   string   `toml:"state_path"`
+	HistoryPath string   `toml:"history_path"`
+	LogPath     string   `toml:"log_path"`
+	PruneAfter  Duration `toml:"prune_after"`
 
 	// LogLevel is the lowest severity written: "debug", "info", "warn" or
 	// "error". Empty means "info", which is everything fwdsvc logged before
@@ -462,13 +462,13 @@ func unknownKeyWarnings(keys []toml.Key) []string {
 func defaults() *Config {
 	return &Config{
 		Service: ServiceConfig{
-			DisplayName:      "Group Chat - send /join",
-			IdentityPath:     "~/.fwdsvc/identity",
-			StatePath:        "~/.fwdsvc/state.json",
-			HistoryPath:      "~/.fwdsvc/history.json",
-			PruneAfter:       Duration(4 * 7 * 24 * time.Hour),
-			PruneSilentAfter: Duration(6 * 7 * 24 * time.Hour),
-			PruneInterval:    Duration(1 * time.Hour),
+			DisplayName:        "Group Chat - send /join",
+			IdentityPath:       "~/.fwdsvc/identity",
+			StatePath:          "~/.fwdsvc/state.json",
+			HistoryPath:        "~/.fwdsvc/history.json",
+			PruneAfter:         Duration(4 * 7 * 24 * time.Hour),
+			PruneSilentAfter:   Duration(6 * 7 * 24 * time.Hour),
+			PruneInterval:      Duration(1 * time.Hour),
 			AnnounceInterval:   Duration(10 * time.Minute),
 			MaxInboundChars:    500,
 			MaxMembers:         DefaultMaxMembers,
