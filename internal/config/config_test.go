@@ -64,8 +64,8 @@ func TestNormalizeRejectsBadHashes(t *testing.T) {
 			AnnounceInterval: Duration(time.Minute),
 			MaxInboundChars:  500,
 		},
-		Replay:    ReplayConfig{Count: 0, MaxAge: Duration(0)},
-		Admins:    []string{"not-hex"},
+		Replay: ReplayConfig{Count: 0, MaxAge: Duration(0)},
+		Admins: []string{"not-hex"},
 	}
 	if err := cfg.normalize(); err == nil {
 		t.Fatal("expected normalize to reject non-hex admin")
@@ -84,9 +84,9 @@ func TestNormalizeAcceptsValidHashes(t *testing.T) {
 			AnnounceInterval: Duration(time.Minute),
 			MaxInboundChars:  500,
 		},
-		Replay:    ReplayConfig{Count: 100, MaxAge: Duration(time.Hour)},
-		Admins:    []string{"00112233445566778899aabbccddeeff"},
-		Mods:      []string{"FFEEDDCCBBAA99887766554433221100"},
+		Replay: ReplayConfig{Count: 100, MaxAge: Duration(time.Hour)},
+		Admins: []string{"00112233445566778899aabbccddeeff"},
+		Mods:   []string{"FFEEDDCCBBAA99887766554433221100"},
 	}
 	if err := cfg.normalize(); err != nil {
 		t.Fatalf("normalize: %v", err)
@@ -110,8 +110,8 @@ func TestNormalizeRejectsBadDurations(t *testing.T) {
 	}
 	for i, sc := range cases {
 		cfg := &Config{
-			Service:   sc,
-				Replay:    ReplayConfig{Count: 0, MaxAge: 0},
+			Service: sc,
+			Replay:  ReplayConfig{Count: 0, MaxAge: 0},
 		}
 		cfg.Service.IdentityPath = "/tmp/id"
 		cfg.Service.StatePath = "/tmp/st"
