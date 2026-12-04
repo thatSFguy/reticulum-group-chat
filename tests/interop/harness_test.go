@@ -20,6 +20,7 @@ package interop
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -82,14 +83,119 @@ func TestHarness(t *testing.T) {
 	for _, c := range cases {
 		name := strings.TrimSuffix(filepath.Base(c), ".py")
 		t.Run(name, func(t *testing.T) {
+			spec := loadCaseSpec(t, c)
+			casePort := port
+			if spec.LaxRnsd {
+				casePort = spawnLaxRnsd(t, pyExe)
+			}
 			fwdsvcDir := t.TempDir()
 			maybePreloadState(t, c, fwdsvcDir)
-			cfgPath := writeFwdsvcConfig(t, fwdsvcDir, port)
-			fwdsvcCancel, deliveryHash := spawnFwdsvc(t, fwdsvcBin, cfgPath, fwdsvcDir)
+			cfgPath := writeFwdsvcConfig(t, fwdsvcDir, casePort, spec.ServiceTOML)
+			fwdsvcCancel, deliveryHash, fwdsvcLog := spawnFwdsvc(t, fwdsvcBin, cfgPath, fwdsvcDir)
 			defer fwdsvcCancel()
 			t.Logf("fwdsvc delivery hash = %s", deliveryHash)
-			runCase(t, pyExe, c, port, deliveryHash, fwdsvcDir)
+			out := runCase(t, pyExe, c, casePort, deliveryHash, fwdsvcDir)
+			checkExpectedFwdsvcLog(t, out, fwdsvcLog)
 		})
+	}
+}
+
+// caseSpec is the optional per-case sidecar cases/<name>.harness.json.
+// Absent, a case runs against the shared rnsd and the stock fwdsvc
+// config, as every case did before RNS 1.6.
+type caseSpec struct {
+	// LaxRnsd gives the case its own rnsd with stamp enforcement OFF
+	// (rnsd_lax.py) instead of the shared, enforcing one.
+	//
+	// A case that sends deliberately unstamped traffic needs this to
+	// test fwdsvc at all. RNS 1.6.2's rnsd enforces SPEC §4.7 announce
+	// stamps itself and drops an unstamped announce at ingress, so
+	// against the shared rnsd fwdsvc would never see it, and a
+	// "fwdsvc ignored the unstamped peer" assertion would pass however
+	// fwdsvc behaved. rnsd's config can only switch enforcement ON
+	// (RNS/Reticulum.py's [stamps] enforce_stamps honours only True),
+	// hence a wrapper rather than a config key. Pair it with an
+	// [expect-fwdsvc-log] line so the case proves the traffic reached
+	// fwdsvc and was refused there.
+	LaxRnsd bool `json:"lax_rnsd"`
+
+	// ServiceTOML is extra lines appended to fwdsvc's [service] table,
+	// e.g. "inbound_stamp_cost = 8".
+	ServiceTOML string `json:"service_toml"`
+}
+
+// loadCaseSpec reads cases/<name>.harness.json when it exists.
+func loadCaseSpec(t *testing.T, casePath string) caseSpec {
+	t.Helper()
+	var spec caseSpec
+	p := strings.TrimSuffix(casePath, ".py") + ".harness.json"
+	b, err := os.ReadFile(p)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		return spec
+	}
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&spec); err != nil {
+		t.Fatalf("parse %s: %v", p, err)
+	}
+	return spec
+}
+
+// spawnLaxRnsd starts a case-private, non-enforcing rnsd and returns
+// its port. Stopped when the subtest ends.
+func spawnLaxRnsd(t *testing.T, py string) int {
+	t.Helper()
+	port, err := pickFreePort()
+	if err != nil {
+		t.Fatalf("pick port: %v", err)
+	}
+	dir := t.TempDir()
+	writeRnsdConfig(t, dir, port)
+	wrapper := filepath.Join(repoRoot(t), "tests", "interop", "rnsd_lax.py")
+	cancel := spawnRnsdCmd(t, dir, py, wrapper)
+	t.Cleanup(cancel)
+	if err := waitForListen("127.0.0.1", port, 15*time.Second); err != nil {
+		t.Fatalf("lax rnsd never started listening on :%d: %v", port, err)
+	}
+	t.Logf("case uses its own non-enforcing rnsd on port %d", port)
+	return port
+}
+
+// expectLogPrefix marks a line of case output as a regexp that fwdsvc's
+// own output must match once the case has passed.
+//
+// A negative assertion ("this message was NOT forwarded", "this link
+// did NOT come up") passes just as well when the traffic never reached
+// fwdsvc. The case can see only its side, so it names the line fwdsvc
+// must have logged on refusing it, and the harness, which holds
+// fwdsvc's output, checks it.
+const expectLogPrefix = "[expect-fwdsvc-log] "
+
+func checkExpectedFwdsvcLog(t *testing.T, caseOut string, fwdsvcLog func() string) {
+	t.Helper()
+	for _, line := range strings.Split(caseOut, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if !strings.HasPrefix(line, expectLogPrefix) {
+			continue
+		}
+		pat := strings.TrimPrefix(line, expectLogPrefix)
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			t.Fatalf("case emitted a bad %spattern %q: %v", expectLogPrefix, pat, err)
+		}
+		// The refusal may be logged a moment after the case finished
+		// waiting, e.g. a path response handled just before exit.
+		deadline := time.Now().Add(5 * time.Second)
+		for !re.MatchString(fwdsvcLog()) {
+			if time.Now().After(deadline) {
+				t.Fatalf("fwdsvc never logged a line matching %q", pat)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Logf("fwdsvc log matched %q", pat)
 	}
 }
 
@@ -248,14 +354,22 @@ loglevel = 7
 // output if the test failed.
 func spawnRnsd(t *testing.T, configDir string) func() {
 	t.Helper()
+	return spawnRnsdCmd(t, configDir, "rnsd")
+}
+
+// spawnRnsdCmd runs argv (rnsd, or the interpreter plus rnsd_lax.py)
+// with the harness's rnsd flags appended.
+func spawnRnsdCmd(t *testing.T, configDir string, argv ...string) func() {
+	t.Helper()
 	// -v repeated 7× pushes RNS to LOG_EXTREME — without that, link_table
 	// forwarding decisions and packet drops happen silently and we can't
 	// pin down where in the relay path a packet went missing.
 	// PYTHONUNBUFFERED=1 is critical: when stdout is piped to our captures,
 	// Python switches to block buffering by default and we see nothing
 	// until rnsd exits.
-	cmd := exec.Command("rnsd", "--config", configDir,
+	args := append(argv[1:], "--config", configDir,
 		"-v", "-v", "-v", "-v", "-v", "-v", "-v")
+	cmd := exec.Command(argv[0], args...)
 	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -298,7 +412,7 @@ func spawnRnsd(t *testing.T, configDir string) func() {
 // localhost rnsd and stores all state inside dir. Identity is left
 // auto-generated on first start so each harness run gets a fresh
 // service identity (no contamination from a prior run).
-func writeFwdsvcConfig(t *testing.T, dir string, port int) string {
+func writeFwdsvcConfig(t *testing.T, dir string, port int, extraService string) string {
 	t.Helper()
 	cfgPath := filepath.Join(dir, "config.toml")
 	cfg := fmt.Sprintf(`[service]
@@ -312,7 +426,8 @@ prune_interval    = "1h"
 announce_interval = "10m"
 max_inbound_chars = 500
 max_members       = 0
-
+log_level         = "debug"
+%s
 [[interfaces]]
 type    = "tcp_client"
 addr    = "127.0.0.1:%d"
@@ -329,6 +444,7 @@ mods   = []
 		filepath.Join(dir, "state.json"),
 		filepath.Join(dir, "history.json"),
 		filepath.Join(dir, "fwdsvc.log"),
+		extraService,
 		port,
 	)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0644); err != nil {
@@ -341,7 +457,7 @@ mods   = []
 // startup output for the delivery destination hash. Returns a cancel
 // closure and the hash. Times out after 30s if the daemon never logs
 // the expected line.
-func spawnFwdsvc(t *testing.T, bin, configPath, dir string) (func(), string) {
+func spawnFwdsvc(t *testing.T, bin, configPath, dir string) (func(), string, func() string) {
 	t.Helper()
 	cmd := exec.Command(bin, "--config", configPath)
 	stdout, err := cmd.StdoutPipe()
@@ -388,16 +504,20 @@ func spawnFwdsvc(t *testing.T, bin, configPath, dir string) (func(), string) {
 		}
 	}
 
+	snapshot := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return out.String()
+	}
+
 	select {
 	case hash := <-hashCh:
-		return cleanup, hash
+		return cleanup, hash, snapshot
 	case <-time.After(30 * time.Second):
 		cleanup()
-		mu.Lock()
-		t.Fatalf("fwdsvc never logged delivery destination within 30s; output:\n%s", out.String())
-		mu.Unlock()
+		t.Fatalf("fwdsvc never logged delivery destination within 30s; output:\n%s", snapshot())
 	}
-	return cleanup, "" // unreachable
+	return cleanup, "", snapshot // unreachable
 }
 
 // discoverCases finds every *.py file in tests/interop/cases/ excluding
@@ -427,7 +547,7 @@ func discoverCases(t *testing.T) []string {
 // and asserts exit code 0 within caseTimeout. If the case name contains
 // "_xfail", a non-zero exit is reported as a known failure (expected
 // to fail today, will be flipped to a real assertion when fixed).
-func runCase(t *testing.T, py, script string, port int, fwdsvcHash, fwdsvcDir string) {
+func runCase(t *testing.T, py, script string, port int, fwdsvcHash, fwdsvcDir string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), caseTimeout)
 	defer cancel()
@@ -469,4 +589,5 @@ func runCase(t *testing.T, py, script string, port int, fwdsvcHash, fwdsvcDir st
 		t.Fatalf("case failed: %v\noutput:\n%s", err, out)
 	}
 	t.Logf("case output:\n%s", out)
+	return string(out)
 }

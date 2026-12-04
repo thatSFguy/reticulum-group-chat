@@ -34,6 +34,12 @@ import LXMF
 # tail is long. A fresh identity per case means a fresh grind per case.
 STAMP_TIMEOUT = float(os.environ.get("INTEROP_STAMP_TIMEOUT", "240"))
 
+# A line of case output starting with this is a regexp that fwdsvc's
+# own log must match once the case passes (harness_test.go,
+# expectLogPrefix). Negative cases use it to prove the traffic they
+# expect refused actually reached fwdsvc.
+EXPECT_FWDSVC_LOG = "[expect-fwdsvc-log] "
+
 
 def wait_for_own_announces(*dests: RNS.Destination) -> None:
     """Block until each destination's §4.7 stamp exists, i.e. until the
